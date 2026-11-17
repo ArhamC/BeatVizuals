@@ -3,6 +3,8 @@
 #include <juce_graphics/juce_graphics.h>
 #include "Look.h"
 #include "VisualEngine.h"
+#include "FlpTimeline.h"
+#include <memory>
 
 struct SceneInfo
 {
@@ -10,6 +12,7 @@ struct SceneInfo
     juce::String  title, artist;
     TransportInfo transport;
     float         floorDb = -78.0f;
+    std::shared_ptr<const FlpTimeline> timeline;   // when set, lanes come from the FL project instead of the audio
 };
 
 // Draws the poster: title, spectrum, drum-lane track view, waveform, scope ring and

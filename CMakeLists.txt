@@ -38,6 +38,7 @@ target_sources(BeatViz PRIVATE
     Source/Look.cpp
     Source/SceneRenderer.cpp
     Source/VideoExporter.cpp
+    Source/FlpTimeline.cpp
 )
 
 target_compile_definitions(BeatViz PUBLIC
@@ -56,3 +57,9 @@ target_link_libraries(BeatViz
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+
+# Command-line check of the .flp reader: prints the lanes BeatViz would build.
+juce_add_console_app(flp_dump PRODUCT_NAME "flp_dump")
+target_sources(flp_dump PRIVATE Tools/flp_dump.cpp Source/FlpTimeline.cpp)
+target_compile_definitions(flp_dump PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+target_link_libraries(flp_dump PRIVATE juce::juce_core PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

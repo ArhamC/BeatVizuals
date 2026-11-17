@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "SampleFifo.h"
 #include "VisualEngine.h"
+#include "FlpTimeline.h"
 
 class VideoExporter;
 
@@ -72,6 +73,13 @@ public:
     void startExport (std::unique_ptr<VideoExporter> job);
     VideoExporter* getExporter() noexcept { return exporter.get(); }
 
+    // FL project whose channels/patterns drive the track lanes (message thread only).
+    juce::Result loadProject (const juce::File& file);
+    void clearProject();
+    void reloadProjectIfChanged();
+    std::shared_ptr<const FlpTimeline> getTimeline() const { return timeline; }
+    juce::File getProjectFile() const;
+
     juce::AudioProcessorValueTreeState params;
 
 private:
@@ -94,6 +102,9 @@ private:
     TransportInfo recStart;           // written by the audio thread before state becomes `recording`
 
     std::unique_ptr<VideoExporter> exporter;
+
+    std::shared_ptr<const FlpTimeline> timeline;
+    juce::Time timelineFileTime;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (BeatVizProcessor)
 };
