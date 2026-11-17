@@ -1,0 +1,645 @@
+<title>BeatViz Preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=JetBrains+Mono:wght@500&display=swap">
+<style>
+/* Layout: plugin window: the poster stage on the left, a narrow control rack on the right; stacks on phones. */
+:root {
+  --bg: #eeedf2;
+  --panel: #f9f8fb;
+  --field: #e6e4ec;
+  --line: #d6d3df;
+  --fg: #17151c;
+  --muted: #6b6778;
+  --rec: #e8204f;
+  --focus: #6c5cff;
+  --stage: #dcd9e3;
+  --font-ui: "Archivo", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1015; --panel: #171820; --field: #20222c; --line: #2c2f3b;
+    --fg: #ecedf3; --muted: #8b8fa0; --rec: #ff3d64; --focus: #8f84ff; --stage: #0a0b0f;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1015; --panel: #171820; --field: #20222c; --line: #2c2f3b;
+  --fg: #ecedf3; --muted: #8b8fa0; --rec: #ff3d64; --focus: #8f84ff; --stage: #0a0b0f;
+  color-scheme: dark;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 28px;
+}
+.wrap { max-width: 1240px; margin: 0 auto; display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+header h1 { margin: 0; font-size: 22px; font-weight: 800; letter-spacing: -0.01em; }
+header p { margin: 0; color: var(--muted); font-size: 14px; max-width: 70ch; }
+
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+@media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr); } }
+
+.stage {
+  background: var(--stage);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  display: grid; place-items: center;
+  padding: 16px;
+  min-width: 0;
+  position: relative;
+}
+.stage.drag { outline: 2px dashed var(--focus); outline-offset: -8px; }
+canvas { display: block; max-width: 100%; box-shadow: 0 8px 28px rgba(0,0,0,.28); }
+
+.rack {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  display: grid; gap: 14px;
+  min-width: 0;
+}
+.group { display: grid; gap: 8px; }
+.group > h2 {
+  margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted);
+}
+.row { display: flex; gap: 8px; }
+.row > * { flex: 1; min-width: 0; }
+label.field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+input[type=text], input[type=number], select {
+  font: 500 14px var(--font-ui); color: var(--fg); background: var(--field);
+  border: 1px solid transparent; border-radius: 6px; padding: 7px 9px; width: 100%; box-sizing: border-box;
+}
+button {
+  font: 700 13px var(--font-ui); color: var(--fg); background: var(--field);
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; cursor: pointer;
+}
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--rec); color: #fff; border-color: transparent; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.slider { display: grid; grid-template-columns: 58px minmax(0,1fr) 64px; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.slider output { font: 500 12px var(--font-mono); color: var(--fg); text-align: right; font-variant-numeric: tabular-nums; }
+input[type=range] { width: 100%; accent-color: var(--focus); }
+
+.status { font: 500 12px var(--font-mono); color: var(--muted); min-height: 1.4em; }
+.note { font-size: 12.5px; line-height: 1.5; color: var(--muted); margin: 0; }
+.file input { display: none; }
+@media (prefers-reduced-motion: reduce) { canvas { box-shadow: none; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <h1>BeatViz</h1>
+    <p>Browser preview of the plugin's poster. It plays a built-in 140 BPM demo beat, or load your own track. Recording to MP4 happens in the plugin itself.</p>
+  </header>
+
+  <div class="app">
+    <div class="stage" id="stage">
+      <canvas id="poster" aria-label="Audio-reactive poster preview"></canvas>
+    </div>
+
+    <aside class="rack">
+      <div class="group">
+        <h2>Audio</h2>
+        <div class="row">
+          <button class="primary" id="playBtn" type="button">Play with sound</button>
+          <button id="pauseBtn" type="button">Pause</button>
+        </div>
+        <label class="file"><input id="fileIn" type="file" accept="audio/*"><button type="button" id="fileBtn" style="width:100%">Load your beat…</button></label>
+        <div class="status" id="status">Muted preview of the demo beat</div>
+      </div>
+
+      <div class="group">
+        <h2>Track</h2>
+        <label class="field">Title <input id="title" type="text" value="Heat Check" maxlength="40"></label>
+        <div class="row">
+          <label class="field">Artist <input id="artist" type="text" value="prod. you" maxlength="40"></label>
+          <label class="field" style="flex:0 0 76px">BPM <input id="bpm" type="number" min="40" max="240" value="140"></label>
+        </div>
+      </div>
+
+      <div class="group">
+        <h2>Look</h2>
+        <div class="row">
+          <select id="theme" aria-label="Theme"></select>
+          <button id="randomBtn" type="button">Randomize</button>
+        </div>
+        <label class="field">Aspect
+          <select id="aspect">
+            <option value="0">9:16 (1080×1920)</option>
+            <option value="1">16:9 (1920×1080)</option>
+            <option value="2">1:1 (1080×1080)</option>
+            <option value="3">4:5 (1080×1350)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="group">
+        <h2>Analysis</h2>
+        <div class="slider"><span>Bars</span><input id="bars" type="range" min="16" max="128" step="1" value="64"><output for="bars"></output></div>
+        <div class="slider"><span>Release</span><input id="release" type="range" min="30" max="2000" step="1" value="350"><output for="release"></output></div>
+        <div class="slider"><span>Floor</span><input id="floor" type="range" min="-120" max="-30" step="1" value="-78"><output for="floor"></output></div>
+        <div class="slider"><span>Tilt</span><input id="tilt" type="range" min="0" max="6" step="0.1" value="3"><output for="tilt"></output></div>
+      </div>
+
+      <p class="note">Same layout, themes, hit detection and timing as the C++ renderer. The poster font here is Archivo; the plugin currently uses the system font.</p>
+    </aside>
+  </div>
+</div>
+
+<script>
+"use strict";
+const SR = 44100;
+
+/* ---------------- colour helpers ---------------- */
+const hex = h => [(h >> 16) & 255, (h >> 8) & 255, h & 255];
+const rgba = (c, a = 1) => `rgba(${c[0]|0},${c[1]|0},${c[2]|0},${a})`;
+const mix = (a, b, t) => [a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t];
+function hsv(h, s, v) {
+  const i = Math.floor(h * 6), f = h * 6 - i, p = v*(1-s), q = v*(1-f*s), t = v*(1-(1-f)*s);
+  const [r, g, b] = [[v,t,p],[q,v,p],[p,v,t],[p,q,v],[t,p,v],[v,p,q]][((i % 6) + 6) % 6];
+  return [r*255, g*255, b*255];
+}
+
+/* ---------------- looks (mirrors Look.cpp) ---------------- */
+const mk = (name, bg, bg2, card, ink, accent, accent2, muted, barStyle, ringStyle) =>
+  ({ name, bg: hex(bg), bg2: hex(bg2), card: hex(card), ink: hex(ink), accent: hex(accent), accent2: hex(accent2), muted: hex(muted), barStyle, ringStyle });
+const LOOKS = [
+  mk("Bubblegum", 0xfbe9ef, 0xf4cddb, 0xffffff, 0x141018, 0xff2d7a, 0xff8fb8, 0x9a8a93, 0, 0),
+  mk("Midnight",  0x0b0d14, 0x171b2c, 0x11141e, 0xe8ecf5, 0x00d1c1, 0x6c5cff, 0x5b6478, 1, 1),
+  mk("Acid",      0x0a0a0a, 0x181e08, 0x111111, 0xf2f2f2, 0xc6ff00, 0x00ff88, 0x5c6650, 2, 0),
+  mk("Paper",     0xf3ecdf, 0xe5d8c2, 0xfbf7ef, 0x1b1b1b, 0xe63b2e, 0x1b1b1b, 0x8c8170, 0, 1),
+  mk("Sunset",    0x1a0f1f, 0x3a1430, 0x22121f, 0xfff1e6, 0xff7a2f, 0xffcf3f, 0x8f6f7f, 1, 0),
+  mk("Ice",       0xeaf4ff, 0xd2e5fa, 0xffffff, 0x0e1a2b, 0x2f7bff, 0x00c2ff, 0x7d8ca3, 2, 1),
+];
+function randomLook() {
+  const r = Math.random, h = r(), h2 = (h + 0.08 + r() * 0.42) % 1, dark = r() < 0.5;
+  const L = { name: "Custom", accent: hsv(h, 0.75 + r()*0.25, 1), accent2: hsv(h2, 0.55 + r()*0.35, 1),
+              barStyle: Math.floor(r()*3), ringStyle: Math.floor(r()*2) };
+  if (dark) Object.assign(L, { bg: hsv(h,.45,.07), bg2: hsv(h,.55,.15), card: hsv(h,.35,.10), ink: hsv(h,.05,.96), muted: hsv(h,.2,.52) });
+  else      Object.assign(L, { bg: hsv(h,.10,.97), bg2: hsv(h,.22,.91), card: hsv(h,.03,1),   ink: hsv(h,.4,.09),  muted: hsv(h,.15,.55) });
+  return L;
+}
+
+/* ---------------- FFT + analyser (mirrors SpectrumAnalyzer.cpp) ---------------- */
+const N = 4096, HALF = N / 2;
+const rev = new Uint32Array(N), cosT = new Float32Array(HALF), sinT = new Float32Array(HALF);
+for (let i = 0; i < N; i++) { let x = i, y = 0; for (let b = 0; b < 12; b++) { y = (y << 1) | (x & 1); x >>= 1; } rev[i] = y; }
+for (let i = 0; i < HALF; i++) { cosT[i] = Math.cos(2*Math.PI*i/N); sinT[i] = -Math.sin(2*Math.PI*i/N); }
+const WIN = new Float32Array(N).map((_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1)));
+
+function fftMag(input, out) {
+  const re = new Float32Array(N), im = new Float32Array(N);
+  for (let i = 0; i < N; i++) re[rev[i]] = input[i] * WIN[i];
+  for (let size = 2; size <= N; size <<= 1) {
+    const half = size >> 1, step = N / size;
+    for (let s = 0; s < N; s += size)
+      for (let j = 0, k = 0; j < half; j++, k += step) {
+        const a = s + j, b = a + half;
+        const tr = re[b]*cosT[k] - im[b]*sinT[k], ti = re[b]*sinT[k] + im[b]*cosT[k];
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+  }
+  for (let k = 0; k < HALF; k++) out[k] = Math.hypot(re[k], im[k]);
+}
+
+class Analyzer {
+  constructor() {
+    this.hist = new Float32Array(N); this.mag = new Float32Array(HALF);
+    this.levels = []; this.peaks = []; this.hold = []; this.targets = [];
+    this.hasNew = false; this.idle = 0;
+  }
+  push(d) {
+    if (!d.length) return;
+    this.hasNew = true;
+    if (d.length >= N) { this.hist.set(d.subarray(d.length - N)); return; }
+    this.hist.copyWithin(0, d.length); this.hist.set(d, N - d.length);
+  }
+  compute(s) {
+    fftMag(this.hist, this.mag);
+    const binHz = s.sampleRate / N, maxF = Math.min(20000, s.sampleRate / 2), norm = 2 / HALF;
+    const at = f => { const p = Math.min(Math.max(f / binHz, 0), HALF - 2), i = p | 0, t = p - i; return this.mag[i]*(1-t) + this.mag[i+1]*t; };
+    for (let b = 0; b < s.numBars; b++) {
+      const lo = 20 * Math.pow(maxF / 20, b / s.numBars), hi = 20 * Math.pow(maxF / 20, (b + 1) / s.numBars);
+      const k0 = Math.ceil(lo / binHz), k1 = Math.floor(hi / binHz);
+      let m = 0;
+      if (k1 - k0 >= 1) { for (let k = Math.max(1, k0); k <= Math.min(k1, HALF - 1); k++) m = Math.max(m, this.mag[k]); }
+      else m = at(Math.sqrt(lo * hi));
+      const db = 20 * Math.log10(Math.max(m * norm, 1e-10)) + s.tilt * Math.log2(Math.sqrt(lo * hi) / 1000);
+      this.targets[b] = Math.min(1, Math.max(0, (db - s.floorDb) / -s.floorDb));
+    }
+  }
+  update(s, dt) {
+    let fresh = false;
+    if (this.levels.length !== s.numBars) {
+      const z = () => new Array(s.numBars).fill(0);
+      this.targets = z(); this.levels = z(); this.peaks = z(); this.hold = z(); this.hasNew = true;
+    }
+    if (this.hasNew) { this.compute(s); this.hasNew = false; fresh = true; this.idle = 0; }
+    else if ((this.idle += dt) > 0.15) this.targets.fill(0);
+    const fall = dt / Math.max(0.001, s.releaseMs / 1000);
+    for (let b = 0; b < this.levels.length; b++) {
+      this.levels[b] = Math.max(this.targets[b], this.levels[b] - fall);
+      if (this.levels[b] >= this.peaks[b]) { this.peaks[b] = this.levels[b]; this.hold[b] = 0.6; }
+      else if ((this.hold[b] -= dt) <= 0) this.peaks[b] = Math.max(this.levels[b], this.peaks[b] - 0.5 * dt);
+    }
+    return fresh;
+  }
+  bandDb(lo, hi, sr) {
+    const binHz = sr / N, norm = 2 / HALF;
+    const k0 = Math.min(Math.max(1, (lo / binHz) | 0), HALF - 1), k1 = Math.min(Math.max(k0, (hi / binHz) | 0), HALF - 1);
+    let sum = 0; for (let k = k0; k <= k1; k++) { const m = this.mag[k] * norm; sum += m * m; }
+    return 10 * Math.log10(sum + 1e-12);
+  }
+}
+
+/* ---------------- engine (mirrors VisualEngine.cpp) ---------------- */
+const LANE_NAMES = ["KICK", "LOW", "SNARE", "HATS"];
+class Engine {
+  constructor(fps) {
+    this.spec = new Analyzer(); this.time = 0; this.wave = []; this.cap = Math.max(30, fps * 4);
+    this.framePeak = 0; this.levelDb = -120;
+    this.lanes = [[35,110],[110,300],[1500,4000],[7000,16000]].map(([lo, hi]) => ({ lo, hi, avg: -120, active: false, lastOn: -10, pulse: 0, notes: [] }));
+  }
+  push(d) { for (let i = 0; i < d.length; i++) this.framePeak = Math.max(this.framePeak, Math.abs(d[i])); this.spec.push(d); }
+  update(s, dt) {
+    this.time += dt;
+    const fresh = this.spec.update(s, dt);
+    this.wave.push(Math.min(1, this.framePeak)); while (this.wave.length > this.cap) this.wave.shift();
+    const pk = 20 * Math.log10(Math.max(this.framePeak, 1e-6));
+    this.levelDb = Math.max(pk, this.levelDb - dt * 40); this.framePeak = 0;
+    for (const L of this.lanes) {
+      if (fresh) this.detect(L, this.spec.bandDb(L.lo, L.hi, s.sampleRate), s.floorDb, dt);
+      L.pulse *= Math.exp(-dt / 0.15);
+      while (L.notes.length && L.notes[0].end < this.time - 16) L.notes.shift();
+    }
+  }
+  detect(L, e, floorDb, dt) {
+    const above = e - L.avg;
+    L.avg += (e - L.avg) * (1 - Math.exp(-dt / 0.35));
+    if (!L.active) {
+      if (above > 6 && e > floorDb + 18 && this.time - L.lastOn > 0.09) {
+        const v = Math.min(1, Math.max(0.2, above / 18));
+        L.notes.push({ start: this.time, end: this.time, v }); L.active = true; L.lastOn = this.time;
+        L.pulse = Math.max(L.pulse, 0.5 + 0.5 * v);
+      }
+    } else {
+      const n = L.notes[L.notes.length - 1]; n.end = this.time;
+      if (above < 1.5 || n.end - n.start > 0.5) L.active = false;
+    }
+  }
+  get kick() { return this.lanes[0].pulse; }
+}
+
+/* ---------------- renderer (mirrors SceneRenderer.cpp) ---------------- */
+const FONT = (w, px) => `${w} ${px}px Archivo, "Arial Black", "Segoe UI", sans-serif`;
+const pmod = (a, b) => ((a % b) + b) % b;
+const take = {
+  top(r, h)   { const p = { x: r.x, y: r.y, w: r.w, h }; r.y += h; r.h -= h; return p; },
+  left(r, w)  { const p = { x: r.x, y: r.y, w, h: r.h }; r.x += w; r.w -= w; return p; },
+};
+const shrink = (r, d) => ({ x: r.x + d, y: r.y + d, w: r.w - 2*d, h: r.h - 2*d });
+
+function rr(ctx, x, y, w, h, rad) { ctx.beginPath(); ctx.roundRect(x, y, Math.max(0, w), Math.max(0, h), Math.max(0, Math.min(rad, w/2, h/2))); }
+function ppqOf(C) { const t = C.info.transport; return t.playing ? t.ppq : C.eng.time * t.bpm / 60; }
+
+function card(C, r, tag) {
+  const { ctx, u, L } = C, rad = u * 1.4;
+  ctx.fillStyle = rgba(L.accent); rr(ctx, r.x + u*.9, r.y + u*.9, r.w, r.h, rad); ctx.fill();
+  ctx.fillStyle = rgba(L.card);   rr(ctx, r.x, r.y, r.w, r.h, rad); ctx.fill();
+  ctx.strokeStyle = rgba(L.ink); ctx.lineWidth = u * .35; ctx.stroke();
+  ctx.font = FONT(800, u * 2.1);
+  const w = ctx.measureText(tag).width + u * 2.4;
+  ctx.fillStyle = rgba(L.ink); rr(ctx, r.x + u*1.6, r.y - u*1.3, w, u*2.6, u*.6); ctx.fill();
+  ctx.fillStyle = rgba(L.card); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(tag, r.x + u*1.6 + w/2, r.y + u*.05);
+  const inner = shrink(r, u * 2.2); inner.y += u * .8; inner.h -= u * .8;
+  return inner;
+}
+
+function background(C, W, H) {
+  const { ctx, u, L, eng } = C;
+  const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, rgba(L.bg)); g.addColorStop(1, rgba(L.bg2));
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const step = u * 7, d = u * .45; ctx.fillStyle = rgba(L.muted, .18);
+  for (let y = step/2; y < H; y += step) for (let x = step/2; x < W; x += step) { ctx.beginPath(); ctx.arc(x, y, d/2, 0, 7); ctx.fill(); }
+  ctx.fillStyle = rgba(L.accent, .10 * eng.kick); ctx.fillRect(0, 0, W, H);
+}
+
+function header(C, r) {
+  const { ctx, u, L, eng, info } = C, t = info.transport;
+  const d = r.h * .5 * (1 + .4 * eng.kick);
+  ctx.fillStyle = rgba(t.playing ? L.accent : L.muted);
+  ctx.beginPath(); ctx.arc(r.x + d/2, r.y + r.h/2, d/2, 0, 7); ctx.fill();
+  ctx.fillStyle = rgba(L.ink); ctx.font = FONT(800, r.h * .6); ctx.textBaseline = "middle";
+  ctx.textAlign = "left";  ctx.fillText(t.playing ? "NOW PLAYING" : "STANDING BY", r.x + d + u*1.5, r.y + r.h/2);
+  const ppq = ppqOf(C), bar = Math.floor(ppq / t.beatsPerBar) + 1, beat = pmod(Math.floor(ppq), t.beatsPerBar) + 1;
+  ctx.textAlign = "right"; ctx.fillText(`${Math.round(t.bpm)} BPM  /  ${bar}.${beat}`, r.x + r.w, r.y + r.h/2);
+}
+
+function titleBlock(C, r) {
+  const { ctx, u, L, eng, info } = C, k = eng.kick;
+  const ta = take.top(r, r.h * .68), aa = r;
+  const title = (info.title || "UNTITLED").toUpperCase();
+  let size = ta.h * .9 * (1 + .03 * k);
+  ctx.font = FONT(800, size);
+  const w = ctx.measureText(title).width;
+  if (w > ta.w) { size *= ta.w / w; ctx.font = FONT(800, size); }
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  const base = ta.y + ta.h - size * .08, off = u * (.5 + .9 * k);
+  ctx.fillStyle = rgba(L.accent); ctx.fillText(title, ta.x + off, base + off);
+  ctx.fillStyle = rgba(L.ink);    ctx.fillText(title, ta.x, base);
+  const level = Math.min(1, Math.max(0, (eng.levelDb - info.floorDb) / -info.floorDb));
+  ctx.fillStyle = rgba(L.accent); rr(ctx, aa.x, aa.y, aa.w * (.15 + .6 * level), u * 1.2, u * .6); ctx.fill();
+  if (info.artist) {
+    const rest = { x: aa.x, y: aa.y + u*1.2, w: aa.w, h: aa.h - u*1.2 };
+    ctx.fillStyle = rgba(L.muted); ctx.font = FONT(500, Math.min(rest.h * .8, u * 4.5)); ctx.textBaseline = "middle";
+    ctx.fillText(info.artist, rest.x, rest.y + rest.h/2, rest.w);
+  }
+}
+
+function spectrumModule(C, r) {
+  const { ctx, u, L, eng } = C, inn = card(C, r, "SPECTRUM");
+  const lv = eng.spec.levels, pk = eng.spec.peaks, n = lv.length; if (!n) return;
+  const slot = inn.w / n, gap = slot > u * .9 ? Math.max(1, slot * .22) : 0, bw = Math.max(1, slot - gap);
+  if (L.barStyle === 1) {
+    const mid = inn.y + inn.h/2, half = inn.h/2, g = ctx.createLinearGradient(0, mid, 0, inn.y);
+    g.addColorStop(0, rgba(L.accent)); g.addColorStop(1, rgba(L.accent2)); ctx.fillStyle = g;
+    for (let i = 0; i < n; i++) { const h = lv[i] * half; if (h < .5) continue; rr(ctx, inn.x + slot*i + gap/2, mid - h, bw, h*2, Math.min(u*.4, bw*.4)); ctx.fill(); }
+    ctx.fillStyle = rgba(L.ink, .35); ctx.fillRect(inn.x, mid, inn.w, 1);
+    return;
+  }
+  const g = ctx.createLinearGradient(0, inn.y + inn.h, 0, inn.y); g.addColorStop(0, rgba(L.accent2)); g.addColorStop(1, rgba(L.accent)); ctx.fillStyle = g;
+  if (L.barStyle === 2) {
+    const cell = Math.max(2, bw * .8), cg = Math.max(1, cell * .3);
+    for (let i = 0; i < n; i++) { const h = lv[i] * inn.h, x = inn.x + slot*i + gap/2;
+      for (let y = inn.y + inn.h - cell; y >= inn.y + inn.h - h; y -= cell + cg) ctx.fillRect(x, y, bw, cell); }
+  } else {
+    for (let i = 0; i < n; i++) { const h = lv[i] * inn.h; if (h < .5) continue; rr(ctx, inn.x + slot*i + gap/2, inn.y + inn.h - h, bw, h, Math.min(u*.4, bw*.4)); ctx.fill(); }
+  }
+  ctx.fillStyle = rgba(L.ink);
+  for (let i = 0; i < n; i++) { if (pk[i] <= .01) continue; ctx.fillRect(inn.x + slot*i + gap/2, inn.y + inn.h - pk[i]*inn.h - u*.25, bw, Math.max(1.5, u*.4)); }
+}
+
+function lanesModule(C, r) {
+  const { ctx, u, L, eng, info } = C, t = info.transport, inn = card(C, r, "TRACK");
+  const labels = take.left(inn, u * 10); take.left(inn, u);
+  const laneH = inn.h / 4, hitX = inn.x + inn.w - inn.w * .12, beatLen = 60 / Math.max(1, t.bpm);
+  const win = Math.min(12, Math.max(1, beatLen * t.beatsPerBar * 2)), pps = (hitX - inn.x) / win;
+  ctx.save(); ctx.beginPath(); ctx.rect(inn.x, inn.y, inn.w, inn.h); ctx.clip();
+  for (let l = 0; l < 4; l += 2) { ctx.fillStyle = rgba(L.muted, .10); ctx.fillRect(inn.x, inn.y + laneH*l, inn.w, laneH); }
+  const ppq = ppqOf(C), phase = ppq - Math.floor(ppq);
+  for (let n = 0; ; n++) {
+    const x = hitX - (phase + n) * beatLen * pps; if (x < inn.x) break;
+    const bar = pmod(Math.floor(ppq) - n, t.beatsPerBar) === 0;
+    ctx.fillStyle = rgba(L.ink, bar ? .45 : .15); ctx.fillRect(x - (bar ? u*.2 : u*.1), inn.y, bar ? u*.4 : u*.2, inn.h);
+  }
+  const now = eng.time;
+  eng.lanes.forEach((lane, l) => {
+    const y = inn.y + laneH * l, col = l % 2 === 0 ? L.accent : L.accent2;
+    for (const note of lane.notes) {
+      const x0 = hitX - (now - note.start) * pps, x1 = hitX - (now - note.end) * pps; if (x1 < inn.x) continue;
+      ctx.fillStyle = rgba(col, .45 + .55 * note.v); rr(ctx, x0, y + laneH*.2, Math.max(u, x1 - x0), laneH*.6, Math.min(u*.6, laneH*.2)); ctx.fill();
+    }
+    const s = laneH * (.35 + .35 * lane.pulse);
+    ctx.fillStyle = rgba(col, .35 + .65 * lane.pulse); rr(ctx, hitX - s/2, y + (laneH - s)/2, s, s, s*.25); ctx.fill();
+  });
+  ctx.fillStyle = rgba(L.ink); ctx.fillRect(hitX - u*.2, inn.y, u*.4, inn.h);
+  ctx.restore();
+  ctx.font = FONT(800, Math.min(laneH * .45, u * 2.4)); ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  eng.lanes.forEach((lane, l) => { ctx.fillStyle = rgba(mix(L.ink, L.accent, lane.pulse)); ctx.fillText(LANE_NAMES[l], labels.x, inn.y + laneH*l + laneH/2); });
+}
+
+function waveModule(C, r) {
+  const { ctx, u, L, eng } = C, inn = card(C, r, "WAVE");
+  const wv = eng.wave, n = wv.length, col = inn.w / eng.cap, mid = inn.y + inn.h/2, half = inn.h/2;
+  for (let i = 0; i < n; i++) {
+    const age = (n - i) / eng.cap, h = Math.max(u * .15, Math.sqrt(wv[i]) * half);
+    ctx.fillStyle = rgba(mix(L.accent, L.accent2, age), 1 - .6 * age);
+    ctx.fillRect(inn.x + inn.w - (n - i) * col, mid - h, Math.max(1, col * .7), h * 2);
+  }
+}
+
+function ringModule(C, r) {
+  const { ctx, u, L, eng } = C, inn = card(C, r, "SCOPE");
+  const cx = inn.x + inn.w/2, cy = inn.y + inn.h/2, R = Math.min(inn.w, inn.h) * .30, k = eng.kick;
+  ctx.fillStyle = rgba(L.accent2, .25 + .5 * k); ctx.beginPath(); ctx.arc(cx, cy, R * (.55 + .15*k), 0, 7); ctx.fill();
+  ctx.strokeStyle = rgba(L.ink, .25); ctx.lineWidth = u * .25; ctx.beginPath(); ctx.arc(cx, cy, R * 1.35, 0, 7); ctx.stroke();
+  ctx.strokeStyle = rgba(L.accent); ctx.lineWidth = Math.max(1, u * .5); ctx.lineCap = "round"; ctx.lineJoin = "round";
+  if (L.ringStyle === 1) {
+    const lv = eng.spec.levels, n = lv.length; ctx.beginPath();
+    for (let i = 0; i < n; i++) { const a = 2*Math.PI*i/n - Math.PI/2, r0 = R*.8, r1 = r0 + R*.75*lv[i];
+      ctx.moveTo(cx + r0*Math.cos(a), cy + r0*Math.sin(a)); ctx.lineTo(cx + r1*Math.cos(a), cy + r1*Math.sin(a)); }
+    ctx.stroke(); return;
+  }
+  const h = eng.spec.hist, start = h.length - 1024; ctx.beginPath();
+  for (let i = 0; i < 256; i++) {
+    const s = h[start + i * 4], a = 2*Math.PI*i/256 - Math.PI/2, rad = R * (1 + .5 * Math.max(-1, Math.min(1, s * 1.5)));
+    const x = cx + rad*Math.cos(a), y = cy + rad*Math.sin(a); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  }
+  ctx.closePath(); ctx.stroke();
+}
+
+function beatModule(C, r) {
+  const { ctx, u, L, eng, info } = C, t = info.transport, inn = card(C, r, "BEAT");
+  const ppq = ppqOf(C), beats = Math.min(16, Math.max(1, t.beatsPerBar));
+  const bar = Math.floor(ppq / beats) + 1, beat = pmod(Math.floor(ppq), beats), frac = ppq - Math.floor(ppq);
+  const top = take.top(inn, inn.h * .5);
+  let size = top.h * .8; ctx.font = FONT(800, size);
+  const label = String(bar).padStart(3, "0"), w = ctx.measureText(label).width;
+  if (w > top.w) { size *= top.w / w; ctx.font = FONT(800, size); }
+  ctx.fillStyle = rgba(L.ink); ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(label, top.x, top.y + top.h/2);
+  const dots = take.top(inn, inn.h * .55), slot = dots.w / beats, d = Math.min(slot * .7, dots.h * .8);
+  for (let i = 0; i < beats; i++) {
+    const x = dots.x + slot * (i + .5), y = dots.y + dots.h/2, cur = i === beat, s = cur ? d * (1 + .25 * (1 - frac)) : d * .7;
+    ctx.beginPath(); ctx.arc(x, y, s/2, 0, 7);
+    if (cur) { ctx.fillStyle = rgba(L.accent); ctx.fill(); } else { ctx.strokeStyle = rgba(L.ink, .35); ctx.lineWidth = u*.3; ctx.stroke(); }
+  }
+  const m = { x: inn.x, y: inn.y + inn.h*.25, w: inn.w, h: inn.h*.5 };
+  const level = Math.min(1, Math.max(0, (eng.levelDb - info.floorDb) / -info.floorDb));
+  ctx.fillStyle = rgba(L.muted, .25); rr(ctx, m.x, m.y, m.w, m.h, m.h/2); ctx.fill();
+  const g = ctx.createLinearGradient(m.x, 0, m.x + m.w, 0); g.addColorStop(0, rgba(L.accent2)); g.addColorStop(1, rgba(L.accent));
+  ctx.fillStyle = g; rr(ctx, m.x, m.y, m.w * level, m.h, m.h/2); ctx.fill();
+}
+
+function drawScene(ctx, W, H, eng, info) {
+  const u = Math.min(W, H) / 100, C = { ctx, u, L: info.look, eng, info }, gap = u * 4.5;
+  background(C, W, H);
+  const a = shrink({ x: 0, y: 0, w: W, h: H }, u * 6);
+  if (W / H > 1.25) {
+    const left = take.left(a, a.w * .38); take.left(a, gap);
+    header(C, take.top(left, u * 4.5)); take.top(left, u * 2);
+    titleBlock(C, take.top(left, left.h * .30)); take.top(left, gap);
+    ringModule(C, take.top(left, left.h * .62)); take.top(left, gap);
+    beatModule(C, left);
+    take.top(a, u * 1.5);
+    const h = a.h - gap * 2;
+    spectrumModule(C, take.top(a, h * .42)); take.top(a, gap);
+    lanesModule(C, take.top(a, h * .36)); take.top(a, gap);
+    waveModule(C, a);
+  } else {
+    header(C, take.top(a, u * 4.5)); take.top(a, u * 2);
+    titleBlock(C, take.top(a, a.h * .15)); take.top(a, gap);
+    const h = a.h - gap * 3;
+    spectrumModule(C, take.top(a, h * .30)); take.top(a, gap);
+    lanesModule(C, take.top(a, h * .28)); take.top(a, gap);
+    waveModule(C, take.top(a, h * .13)); take.top(a, gap);
+    const ring = take.left(a, a.w * .55); take.left(a, gap);
+    ringModule(C, ring); beatModule(C, a);
+  }
+}
+
+/* ---------------- demo beat (synthesised offline) ---------------- */
+async function makeDemoBeat(bpm) {
+  const beat = 60 / bpm, s16 = beat / 4, bars = 4, len = bars * 4 * beat;
+  const oc = new OfflineAudioContext(2, Math.ceil(len * SR), SR);
+  const comp = oc.createDynamicsCompressor(); comp.threshold.value = -14; comp.ratio.value = 4; comp.connect(oc.destination);
+  const master = oc.createGain(); master.gain.value = 0.75; master.connect(comp);
+  const noise = oc.createBuffer(1, SR, SR); { const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+  const env = (g, t, peak, dec) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + dec); };
+  const kick = t => { const o = oc.createOscillator(), g = oc.createGain(); o.frequency.setValueAtTime(165, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.11);
+    env(g, t, 1.0, 0.42); o.connect(g).connect(master); o.start(t); o.stop(t + 0.5); };
+  const noiseHit = (t, type, freq, q, peak, dec) => { const s = oc.createBufferSource(), f = oc.createBiquadFilter(), g = oc.createGain();
+    s.buffer = noise; f.type = type; f.frequency.value = freq; f.Q.value = q; env(g, t, peak, dec); s.connect(f).connect(g).connect(master); s.start(t); s.stop(t + dec + 0.05); };
+  const snare = t => { noiseHit(t, "bandpass", 2100, 0.7, 0.75, 0.2);
+    const o = oc.createOscillator(), g = oc.createGain(); o.type = "triangle"; o.frequency.value = 190; env(g, t, 0.45, 0.11); o.connect(g).connect(master); o.start(t); o.stop(t + 0.2); };
+  const hat = (t, open) => noiseHit(t, "highpass", 8200, 0.6, open ? 0.28 : 0.2, open ? 0.22 : 0.045);
+  const shaper = oc.createWaveShaper(); shaper.curve = Float32Array.from({ length: 1024 }, (_, i) => Math.tanh(2.2 * (i / 511.5 - 1))); shaper.connect(master);
+  const bass = (t, f, dur) => { const o = oc.createOscillator(), g = oc.createGain(); o.frequency.setValueAtTime(f * 1.5, t); o.frequency.exponentialRampToValueAtTime(f, t + 0.04);
+    env(g, t, 0.55, dur); o.connect(g).connect(shaper); o.start(t); o.stop(t + dur + 0.05); };
+  const pad = (t, notes, dur) => { const f = oc.createBiquadFilter(), g = oc.createGain(); f.type = "lowpass"; f.frequency.value = 1100;
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.05, t + 0.3); g.gain.linearRampToValueAtTime(0.0001, t + dur);
+    f.connect(g).connect(master);
+    for (const n of notes) for (const det of [-7, 7]) { const o = oc.createOscillator(); o.type = "sawtooth"; o.frequency.value = n; o.detune.value = det; o.connect(f); o.start(t); o.stop(t + dur); } };
+
+  const roots = [55, 43.65, 65.41, 49.0];                       // A1 F1 C2 G1
+  const chords = [[220, 261.6, 329.6], [174.6, 220, 261.6], [261.6, 329.6, 392], [196, 246.9, 293.7]];
+  const kicks = [[0, 10], [0, 3, 6, 11], [0, 10, 14], [0, 3, 7]];
+  for (let b = 0; b < bars; b++) {
+    const t0 = b * 16 * s16;
+    pad(t0, chords[b], 16 * s16);
+    for (const k of kicks[b]) { kick(t0 + k * s16); bass(t0 + k * s16, roots[b], k === 0 ? 0.9 : 0.45); }
+    snare(t0 + 8 * s16);
+    for (let h = 0; h < 16; h += 2) hat(t0 + h * s16, h === 14 && b % 2 === 1);
+    if (b % 2 === 1) for (let r = 0; r < 4; r++) hat(t0 + 12 * s16 + r * s16 / 2, false);   // 32nd roll
+  }
+  return oc.startRendering();
+}
+
+/* ---------------- app ---------------- */
+const $ = id => document.getElementById(id);
+const canvas = $("poster"), ctx2d = canvas.getContext("2d");
+const ASPECTS = [[1080, 1920], [1920, 1080], [1080, 1080], [1080, 1350]];
+const state = { look: LOOKS[0], buffer: null, mono: null, pos: 0, running: true, audio: null, source: null, startedAt: 0, startPos: 0 };
+let engine = new Engine(60);
+
+LOOKS.forEach((l, i) => $("theme").add(new Option(l.name, i)));
+$("theme").add(new Option("Custom", "custom"));
+$("theme").options[LOOKS.length].disabled = true;
+$("theme").addEventListener("change", e => { const i = +e.target.value; if (!isNaN(i)) state.look = LOOKS[i]; });
+$("randomBtn").addEventListener("click", () => { state.look = randomLook(); $("theme").value = "custom"; });
+$("aspect").addEventListener("change", sizeCanvas);
+
+for (const id of ["bars", "release", "floor", "tilt"]) {
+  const inp = $(id), out = inp.parentElement.querySelector("output");
+  const unit = { bars: "", release: " ms", floor: " dB", tilt: " dB/oct" }[id];
+  const show = () => out.textContent = inp.value + unit; inp.addEventListener("input", show); show();
+}
+
+function setStatus(t) { $("status").textContent = t; }
+
+function setBuffer(buf) {
+  state.buffer = buf; state.pos = 0; engine = new Engine(60);
+  const m = new Float32Array(buf.length), chs = buf.numberOfChannels;
+  for (let c = 0; c < chs; c++) { const d = buf.getChannelData(c); for (let i = 0; i < d.length; i++) m[i] += d[i] / chs; }
+  state.mono = m;
+}
+
+function stopSound() { if (state.source) { try { state.source.stop(); } catch (e) {} state.source.disconnect(); state.source = null; } }
+
+function playSound() {
+  if (!state.buffer) return;
+  state.audio = state.audio || new AudioContext();
+  state.audio.resume();
+  stopSound();
+  const src = state.audio.createBufferSource(); src.buffer = state.buffer; src.loop = true; src.connect(state.audio.destination);
+  state.startPos = state.pos; state.startedAt = state.audio.currentTime; src.start(0, state.pos);
+  state.source = src; state.running = true;
+  setStatus("Playing with sound");
+}
+
+$("playBtn").addEventListener("click", playSound);
+$("pauseBtn").addEventListener("click", () => {
+  if (state.running) { stopSound(); state.running = false; $("pauseBtn").textContent = "Resume muted"; setStatus("Paused"); }
+  else { state.running = true; $("pauseBtn").textContent = "Pause"; setStatus("Muted preview"); }
+});
+
+async function loadFile(file) {
+  if (!file) return;
+  setStatus("Decoding " + file.name + "…");
+  try {
+    state.audio = state.audio || new AudioContext();
+    const buf = await state.audio.decodeAudioData(await file.arrayBuffer());
+    stopSound(); setBuffer(buf); state.running = true; $("pauseBtn").textContent = "Pause";
+    if (!$("title").dataset.touched) $("title").value = file.name.replace(/\.[^.]+$/, "").slice(0, 40);
+    setStatus("Loaded " + file.name + ". Set its BPM so the grid lines up.");
+  } catch (e) { setStatus("Couldn't decode that file. Try a WAV or MP3."); }
+}
+$("fileBtn").addEventListener("click", () => $("fileIn").click());
+$("fileIn").addEventListener("change", e => loadFile(e.target.files[0]));
+$("title").addEventListener("input", e => e.target.dataset.touched = "1");
+const stage = $("stage");
+stage.addEventListener("dragover", e => { e.preventDefault(); stage.classList.add("drag"); });
+stage.addEventListener("dragleave", () => stage.classList.remove("drag"));
+stage.addEventListener("drop", e => { e.preventDefault(); stage.classList.remove("drag"); loadFile(e.dataTransfer.files[0]); });
+
+function sizeCanvas() {
+  const [aw, ah] = ASPECTS[+$("aspect").value];
+  const availW = stage.clientWidth - 32, availH = Math.max(320, Math.min(window.innerHeight * 0.82, 980));
+  let w = availW, h = w * ah / aw; if (h > availH) { h = availH; w = h * aw / ah; }
+  canvas.style.width = Math.floor(w) + "px"; canvas.style.height = Math.floor(h) + "px";
+  const scale = Math.min(window.devicePixelRatio || 1, aw / w);
+  canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+}
+window.addEventListener("resize", sizeCanvas);
+
+function settings() {
+  return { numBars: +$("bars").value, releaseMs: +$("release").value, floorDb: +$("floor").value, tilt: +$("tilt").value, sampleRate: state.buffer ? state.buffer.sampleRate : SR };
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000)); last = now;
+  const bpm = Math.min(240, Math.max(40, +$("bpm").value || 140));
+
+  if (state.buffer && state.running) {
+    const dur = state.buffer.duration, prev = state.pos;
+    let pos = state.source ? (state.startPos + state.audio.currentTime - state.startedAt) % dur : (prev + dt) % dur;
+    const sr = state.buffer.sampleRate, a = Math.floor(prev * sr), b = Math.floor(pos * sr);
+    if (b >= a) engine.push(state.mono.subarray(a, b));
+    else { engine.push(state.mono.subarray(a)); engine.push(state.mono.subarray(0, b)); }
+    state.pos = pos;
+  }
+  engine.update(settings(), dt);
+
+  const info = {
+    look: state.look, title: $("title").value, artist: $("artist").value, floorDb: +$("floor").value,
+    transport: { bpm, ppq: state.pos * bpm / 60, playing: state.running && !!state.buffer, beatsPerBar: 4 },
+  };
+  drawScene(ctx2d, canvas.width, canvas.height, engine, info);
+  requestAnimationFrame(frame);
+}
+
+sizeCanvas();
+requestAnimationFrame(frame);
+makeDemoBeat(140).then(buf => { if (!state.buffer) setBuffer(buf); })
+  .catch(() => setStatus("Couldn't build the demo beat here. Load your own track instead."));
+</script>
