@@ -6,6 +6,7 @@
 #include "Look.h"
 
 class BeatVizEditor : public juce::AudioProcessorEditor,
+                      public juce::FileDragAndDropTarget,
                       private juce::Timer
 {
 public:
@@ -14,6 +15,9 @@ public:
 
     void paint (juce::Graphics&) override;
     void resized() override;
+
+    bool isInterestedInFileDrag (const juce::StringArray& files) override;
+    void filesDropped (const juce::StringArray& files, int x, int y) override;
 
 private:
     void timerCallback() override;
@@ -35,6 +39,8 @@ private:
     juce::Rectangle<int> canvasBounds() const;
 
     void onRecClicked();
+    void openProject (const juce::File& file);
+    void updateProjectUi();
     void updateRecordingUi();
     SpectrumAnalyzer::Settings currentAnalysisSettings() const;
 
@@ -47,6 +53,10 @@ private:
     juce::ComboBox themeBox, aspectBox, recBarsBox;
     juce::TextButton randomButton { "Randomize" }, recButton { "REC" }, showButton { "Show file" };
     juce::Label status;
+    juce::TextButton projectButton { "Load FL project..." }, clearProjectButton { "Use audio" };
+    juce::Label projectLabel;
+    std::unique_ptr<juce::FileChooser> chooser;
+    int frameCount = 0;
     LabelledSlider barsSlider, releaseSlider, floorSlider, tiltSlider;
 
     juce::Rectangle<int> previewArea;

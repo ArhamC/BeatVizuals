@@ -229,6 +229,47 @@ void BeatVizProcessor::setStateInformation (const void* data, int sizeInBytes)
     if (auto xml = getXmlFromBinary (data, sizeInBytes))
         if (xml->hasTagName (params.state.getType()))
             params.replaceState (juce::ValueTree::fromXml (*xml));
+
+    // Bring back the FL project the lanes were following, if it's still there.
+    if (auto f = getProjectFile(); f.existsAsFile())
+        loadProject (f);
+    else
+        timeline.reset();
+}
+
+namespace { const juce::Identifier projectPathId ("flpPath"); }
+
+juce::File BeatVizProcessor::getProjectFile() const
+{
+    const auto path = params.state.getProperty (projectPathId).toString();
+    return juce::File::isAbsolutePath (path) ? juce::File (path) : juce::File();
+}
+
+juce::Result BeatVizProcessor::loadProject (const juce::File& file)
+{
+    auto loaded = std::make_shared<FlpTimeline>();
+    auto result = FlpTimeline::load (file, *loaded);
+    if (result.failed())
+        return result;
+
+    timeline = std::move (loaded);
+    timelineFileTime = file.getLastModificationTime();
+    params.state.setProperty (projectPathId, file.getFullPathName(), nullptr);
+    return result;
+}
+
+void BeatVizProcessor::clearProject()
+{
+    timeline.reset();
+    params.state.removeProperty (projectPathId, nullptr);
+}
+
+void BeatVizProcessor::reloadProjectIfChanged()
+{
+    // Re-read after every Ctrl+S in FL so the lanes follow pattern edits.
+    const auto f = getProjectFile();
+    if (timeline != nullptr && f.existsAsFile() && f.getLastModificationTime() != timelineFileTime)
+        loadProject (f);
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

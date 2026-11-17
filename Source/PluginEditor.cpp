@@ -84,6 +84,30 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p)
     status.setFont (juce::Font (juce::FontOptions (13.0f)));
     addAndMakeVisible (status);
 
+    projectButton.onClick = [this]
+    {
+        auto start = proc.getProjectFile();
+        if (! start.existsAsFile())
+            start = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Image-Line/FL Studio/Projects");
+
+        chooser = std::make_unique<juce::FileChooser> ("Pick the FL Studio project this beat is from", start, "*.flp");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  if (auto f = fc.getResult(); f.existsAsFile())
+                                      openProject (f);
+                              });
+    };
+    addAndMakeVisible (projectButton);
+
+    clearProjectButton.onClick = [this] { proc.clearProject(); updateProjectUi(); repaint(); };
+    addAndMakeVisible (clearProjectButton);
+
+    projectLabel.setColour (juce::Label::textColourId, UI::dim);
+    projectLabel.setFont (juce::Font (juce::FontOptions (13.0f)));
+    addAndMakeVisible (projectLabel);
+    updateProjectUi();
+
     setUpSlider (barsSlider,    ParamIDs::bars,    "Bars");
     setUpSlider (releaseSlider, ParamIDs::release, "Release");
     setUpSlider (floorSlider,   ParamIDs::floorDb, "Floor");
@@ -97,8 +121,8 @@ BeatVizEditor::BeatVizEditor (BeatVizProcessor& p)
     }
 
     setResizable (true, true);
-    setResizeLimits (640, 520, 2600, 1800);
-    setSize (980, 760);
+    setResizeLimits (640, 560, 2600, 1800);
+    setSize (980, 800);
 
     updateRecordingUi();
     lastFrameMs = juce::Time::getMillisecondCounterHiRes();
@@ -185,6 +209,7 @@ void BeatVizEditor::paint (juce::Graphics& g)
     info.artist    = artistEdit.getText();
     info.transport = proc.getTransport();
     info.floorDb   = proc.params.getRawParameterValue (ParamIDs::floorDb)->load();
+    info.timeline  = proc.getTimeline();
 
     const auto canvas = canvasBounds();
     g.setColour (juce::Colours::black.withAlpha (0.4f));
@@ -215,6 +240,13 @@ void BeatVizEditor::resized()
     showButton.setBounds (row2.removeFromRight (90));
     row2.removeFromRight (8);
     status.setBounds (row2);
+
+    auto row3 = area.removeFromTop (34).reduced (10, 0).withTrimmedBottom (6);
+    projectButton.setBounds (row3.removeFromLeft (170));
+    row3.removeFromLeft (8);
+    clearProjectButton.setBounds (row3.removeFromLeft (100));
+    row3.removeFromLeft (8);
+    projectLabel.setBounds (row3);
 
     auto controls = area.removeFromBottom (44).reduced (10, 8);
     previewArea = area;
@@ -286,6 +318,7 @@ void BeatVizEditor::updateRecordingUi()
         job.scene.artist  = artistEdit.getText();
         job.scene.floorDb = job.analysis.floorDb;
         job.scene.transport = take.start;
+        job.scene.timeline  = proc.getTimeline();
 
         const auto& preset = aspectPresets()[(size_t) juce::jlimit (0, 3, (int) getProp (aspectId, 0))];
         job.width  = preset.width;
@@ -361,6 +394,69 @@ void BeatVizEditor::timerCallback()
 
     engine.update (currentAnalysisSettings(), dt);
 
+    if (++frameCount % 60 == 0)
+    {
+        const auto before = proc.getTimeline();
+        proc.reloadProjectIfChanged();
+        if (proc.getTimeline() != before)
+            updateProjectUi();
+    }
+
     updateRecordingUi();
     repaint (canvasBounds());
+}
+
+//==============================================================================
+void BeatVizEditor::openProject (const juce::File& file)
+{
+    const auto result = proc.loadProject (file);
+    if (result.failed())
+    {
+        projectLabel.setColour (juce::Label::textColourId, UI::rec);
+        projectLabel.setText (result.getErrorMessage(), juce::dontSendNotification);
+        return;
+    }
+
+    if (titleEdit.getText().trim().isEmpty())
+        titleEdit.setText (file.getFileNameWithoutExtension(), juce::sendNotification);
+
+    updateProjectUi();
+    repaint();
+}
+
+void BeatVizEditor::updateProjectUi()
+{
+    const auto tl = proc.getTimeline();
+    clearProjectButton.setEnabled (tl != nullptr);
+    projectLabel.setColour (juce::Label::textColourId, tl != nullptr ? UI::text : UI::dim);
+
+    if (tl == nullptr)
+    {
+        projectLabel.setText ("Lanes follow the audio. Load the .flp to use your channel names and exact note timing.",
+                              juce::dontSendNotification);
+        return;
+    }
+
+    juce::StringArray names;
+    for (const auto& lane : tl->lanes)
+        names.add (lane.name);
+
+    projectLabel.setText (tl->fileName + (tl->looping ? " (pattern loop)" : "") + ":  " + names.joinIntoString (", ")
+                              + ".  Updates when you save in FL.",
+                          juce::dontSendNotification);
+}
+
+bool BeatVizEditor::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (f.endsWithIgnoreCase (".flp"))
+            return true;
+    return false;
+}
+
+void BeatVizEditor::filesDropped (const juce::StringArray& files, int, int)
+{
+    for (auto& f : files)
+        if (f.endsWithIgnoreCase (".flp"))
+            return openProject (juce::File (f));
 }

@@ -1,5 +1,6 @@
 #include "SceneRenderer.h"
 #include <cmath>
+#include <algorithm>
 
 using namespace juce;
 
@@ -12,6 +13,7 @@ namespace
         const SceneInfo& info;
         const Look& L;
         float u;   // 1% of the canvas's shorter side; every size is a multiple of this
+        float kick = 0.0f;   // drives the kick flashes; from the project's kick lane when loaded
     };
 
     Font boldFont (float height)    { return Font (FontOptions().withHeight (height).withStyle ("Bold")); }
@@ -69,7 +71,7 @@ namespace
                 g.fillEllipse (x - dot * 0.5f, y - dot * 0.5f, dot, dot);
 
         // Whole-poster flash on the kick.
-        g.setColour (c.L.accent.withAlpha (0.10f * c.e.getKickPulse()));
+        g.setColour (c.L.accent.withAlpha (0.10f * c.kick));
         g.fillRect (canvas);
     }
 
@@ -79,7 +81,7 @@ namespace
         const float u = c.u;
         const auto& t = c.info.transport;
 
-        const float d = r.getHeight() * 0.5f * (1.0f + 0.4f * c.e.getKickPulse());
+        const float d = r.getHeight() * 0.5f * (1.0f + 0.4f * c.kick);
         g.setColour (t.playing ? c.L.accent : c.L.muted);
         g.fillEllipse (r.getX(), r.getCentreY() - d * 0.5f, d, d);
 
@@ -98,7 +100,7 @@ namespace
     {
         auto& g = c.g;
         const float u = c.u;
-        const float kick = c.e.getKickPulse();
+        const float kick = c.kick;
 
         auto titleArea  = r.removeFromTop (r.getHeight() * 0.68f);
         auto artistArea = r;
@@ -193,7 +195,7 @@ namespace
         }
     }
 
-    void lanesModule (Ctx& c, Rectangle<float> r)
+    void audioLanesModule (Ctx& c, Rectangle<float> r)
     {
         auto& g = c.g;
         const float u = c.u;
@@ -276,6 +278,158 @@ namespace
         }
     }
 
+    // ---- FL project lanes ----------------------------------------------------
+
+    constexpr double flashSeconds = 0.15;
+
+    // Host position mapped onto the project timeline (wrapped when the pattern loops).
+    double timelinePpq (const Ctx& c)
+    {
+        const auto& tl = *c.info.timeline;
+        const double ppq = c.info.transport.ppq;
+        return tl.looping && tl.loopLength > 0.0 ? ppq - std::floor (ppq / tl.loopLength) * tl.loopLength : ppq;
+    }
+
+    // Seconds since the most recent note in `lane` started (huge if none yet).
+    double secondsSinceLastHit (const FlpTimeline& tl, const FlpTimeline::Lane& lane, double ppq, double bpm)
+    {
+        auto it = std::upper_bound (lane.notes.begin(), lane.notes.end(), ppq,
+                                    [] (double p, const FlpTimeline::Note& n) { return p < n.start; });
+        double q = 1.0e9;
+        if (it != lane.notes.begin())
+            q = ppq - std::prev (it)->start;
+        else if (tl.looping && ! lane.notes.empty())
+            q = ppq + tl.loopLength - lane.notes.back().start;   // last note of the previous pass
+        return q * 60.0 / jmax (1.0, bpm);
+    }
+
+    float lanePulse (const Ctx& c, const FlpTimeline::Lane& lane)
+    {
+        if (! c.info.transport.playing)
+            return 0.0f;
+        const double s = secondsSinceLastHit (*c.info.timeline, lane, timelinePpq (c), c.info.transport.bpm);
+        return (float) std::exp (-s / flashSeconds);
+    }
+
+    float projectKick (const Ctx& c)
+    {
+        for (const auto& lane : c.info.timeline->lanes)
+            if (lane.name.containsIgnoreCase ("kick"))
+                return lanePulse (c, lane);
+        return c.e.getKickPulse();
+    }
+
+    void projectLanesModule (Ctx& c, Rectangle<float> r)
+    {
+        auto& g = c.g;
+        const float u = c.u;
+        const auto& t  = c.info.transport;
+        const auto& tl = *c.info.timeline;
+        auto in = card (c, r, "TRACKS");
+
+        const int numLanes = (int) tl.lanes.size();
+        const float laneH  = in.getHeight() / (float) numLanes;
+
+        auto labels = in.removeFromLeft (jmin (u * 16.0f, in.getWidth() * 0.28f));
+        in.removeFromLeft (u * 1.0f);
+
+        // Two bars behind the hit line, one bar ahead of it.
+        const double barQ   = (double) t.beatsPerBar;
+        const float  hitX   = in.getX() + in.getWidth() * 0.66f;
+        const float  pxPerQ = (float) ((hitX - in.getX()) / (barQ * 2.0));
+        const double now    = timelinePpq (c);
+        const double fromQ  = now - (hitX - in.getX()) / pxPerQ;
+        const double toQ    = now + (in.getRight() - hitX) / pxPerQ;
+
+        {
+            Graphics::ScopedSaveState clip (g);
+            g.reduceClipRegion (in.toNearestInt());
+
+            for (int lane = 0; lane < numLanes; lane += 2)
+            {
+                g.setColour (c.L.muted.withAlpha (0.10f));
+                g.fillRect (in.getX(), in.getY() + laneH * (float) lane, in.getWidth(), laneH);
+            }
+
+            // Grid on whole beats; bar lines thicker.
+            for (double q = std::ceil (fromQ); q <= toQ; q += 1.0)
+            {
+                const float x = hitX + (float) (q - now) * pxPerQ;
+                const bool barLine = positiveMod ((int) q, t.beatsPerBar) == 0;
+                g.setColour (c.L.ink.withAlpha (barLine ? 0.45f : 0.15f));
+                g.fillRect (x - (barLine ? u * 0.2f : u * 0.1f), in.getY(), barLine ? u * 0.4f : u * 0.2f, in.getHeight());
+            }
+
+            // A looping pattern repeats, so also draw the passes either side of this one.
+            const int copies = tl.looping ? 1 : 0;
+
+            for (int lane = 0; lane < numLanes; ++lane)
+            {
+                const auto& L = tl.lanes[(size_t) lane];
+                const float y = in.getY() + laneH * (float) lane;
+                const auto colour = (lane % 2 == 0) ? c.L.accent : c.L.accent2;
+                const float noteH = laneH * 0.6f, radius = jmin (u * 0.6f, laneH * 0.2f);
+
+                for (int k = -copies; k <= copies; ++k)
+                {
+                    const double shift = k * tl.loopLength;
+                    auto first = std::lower_bound (L.notes.begin(), L.notes.end(), fromQ - shift - 8.0,
+                                                   [] (const FlpTimeline::Note& n, double q) { return n.start < q; });
+
+                    for (auto it = first; it != L.notes.end() && it->start + shift <= toQ; ++it)
+                    {
+                        const double start = it->start + shift;
+                        const float x0 = hitX + (float) (start - now) * pxPerQ;
+                        const float w  = jmax (u * 1.0f, (float) jmin (it->length, 1.0) * pxPerQ);
+                        if (x0 + w < in.getX()) continue;
+
+                        const Rectangle<float> box (x0, y + (laneH - noteH) * 0.5f, w, noteH);
+                        if (start <= now)
+                        {
+                            g.setColour (colour.withAlpha (0.45f + 0.55f * it->velocity));
+                            g.fillRoundedRectangle (box, radius);
+                        }
+                        else
+                        {
+                            // Upcoming notes are outlined so they read as "about to hit".
+                            g.setColour (colour.withAlpha (0.22f));
+                            g.fillRoundedRectangle (box, radius);
+                            g.setColour (colour);
+                            g.drawRoundedRectangle (box, radius, jmax (1.0f, u * 0.25f));
+                        }
+                    }
+                }
+
+                const float pulse = lanePulse (c, L);
+                const float s = laneH * (0.35f + 0.35f * pulse);
+                g.setColour (colour.withAlpha (0.35f + 0.65f * pulse));
+                g.fillRoundedRectangle (hitX - s * 0.5f, y + (laneH - s) * 0.5f, s, s, s * 0.25f);
+            }
+
+            g.setColour (c.L.ink);
+            g.fillRect (hitX - u * 0.2f, in.getY(), u * 0.4f, in.getHeight());
+        }
+
+        g.setFont (boldFont (jmin (laneH * 0.42f, u * 2.4f)));
+        for (int lane = 0; lane < numLanes; ++lane)
+        {
+            const auto& L = tl.lanes[(size_t) lane];
+            g.setColour (c.L.ink.interpolatedWith (c.L.accent, lanePulse (c, L)));
+            g.drawFittedText (L.name.toUpperCase(),
+                              labels.withY (in.getY() + laneH * (float) lane).withHeight (laneH).toNearestInt(),
+                              Justification::centredLeft, 1, 0.7f);
+        }
+    }
+
+    void lanesModule (Ctx& c, Rectangle<float> r)
+    {
+        if (c.info.timeline != nullptr && ! c.info.timeline->isEmpty())
+            projectLanesModule (c, r);
+        else
+            audioLanesModule (c, r);
+    }
+
+
     void waveformModule (Ctx& c, Rectangle<float> r)
     {
         auto& g = c.g;
@@ -305,7 +459,7 @@ namespace
 
         const auto centre = in.getCentre();
         const float R = jmin (in.getWidth(), in.getHeight()) * 0.30f;
-        const float kick = c.e.getKickPulse();
+        const float kick = c.kick;
 
         g.setColour (c.L.accent2.withAlpha (0.25f + 0.5f * kick));
         const float core = R * (0.55f + 0.15f * kick);
@@ -398,6 +552,7 @@ void SceneRenderer::draw (Graphics& g, Rectangle<float> canvas, const VisualEngi
     g.reduceClipRegion (canvas.toNearestInt());
 
     Ctx c { g, engine, info, info.look, jmin (canvas.getWidth(), canvas.getHeight()) / 100.0f };
+    c.kick = (info.timeline != nullptr && ! info.timeline->isEmpty()) ? projectKick (c) : engine.getKickPulse();
     const float u = c.u;
     const float gap = u * 4.5f;
 

@@ -13,6 +13,21 @@ An audio-reactive "poster" visualizer for beats, made to be posted. It runs as a
 
 The layout adapts to the aspect ratio: portrait and square stack the modules in one column, and 16:9 splits into two columns.
 
+## Track lanes from your FL project
+
+By default, the TRACK lanes guess hits from the audio (KICK / LOW / SNARE / HATS frequency bands). For exact lanes, click **Load FL project...** (or drag the `.flp` onto the plugin). BeatViz then reads the project and:
+
+- shows one lane per Channel rack channel that has notes, named as in FL (e.g. `808 KICK`, `808 CLAP`, `808 HIHAT`), up to 8 lanes,
+- places every note from the patterns you put in the Playlist at its exact position, synced to FL's playhead,
+- shows upcoming notes outlined, coming toward the hit line, and flashes each lane on its hits. The poster's kick pulse follows the lane named "kick",
+- reloads by itself every time you save in FL (Ctrl+S), so pattern edits show up without reloading.
+
+A project with an empty Playlist loops its first pattern. Audio-only projects (vocals and samples on the Playlist, no pattern notes) keep the audio-based lanes. To check what BeatViz will read from a project:
+
+```powershell
+build\flp_dump_artefacts\Release\flp_dump.exe "path\to\song.flp"
+```
+
 ## Looks
 
 There are six built-in themes: Bubblegum, Midnight, Acid, Paper, Sunset and Ice. **Randomize** rolls a new palette (light or dark) and new bar and ring styles. The look, title, artist, aspect and record length are saved with your FL project.
