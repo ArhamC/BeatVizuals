@@ -1,5 +1,7 @@
 # BeatViz
 
+<img src="docs/poster.jpg" alt="BeatViz poster: spectrum, track lanes, wave, scope and beat counter" width="360">
+
 An audio-reactive "poster" visualizer for beats, made to be posted. It runs as a VST3 effect (plus a Standalone app) built with JUCE. Put it on an FL Studio mixer insert, and it shows a live animated canvas you can record straight to an MP4 at Reels/TikTok/YouTube sizes. Audio passes through untouched.
 
 ## What's on the poster
